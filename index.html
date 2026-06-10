@@ -1,0 +1,2426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgentFlow Canvas - AI Agent Workflow Visual Orchestration Engine</title>
+  <style>body{margin:0;overflow:hidden;}</style>
+</head>
+<body>
+<script>
+/**
+ * AgentFlow-Canvas - AI Agent Workflow Visual Orchestration Engine
+ * Zero-dependency, browser-based visual workflow builder for AI Agents
+ * 
+ * @license MIT
+ * @version 1.0.0
+ */
+
+(function() {
+  'use strict';
+
+  // ============================================================
+  // Configuration & Constants
+  // ============================================================
+  const CONFIG = {
+    GRID_SIZE: 20,
+    SNAP_THRESHOLD: 10,
+    MIN_ZOOM: 0.25,
+    MAX_ZOOM: 3,
+    ZOOM_STEP: 0.1,
+    PORT_RADIUS: 6,
+    PORT_HIT_RADIUS: 12,
+    CONNECTION_HIT_WIDTH: 8,
+    ANIMATION_SPEED: 500,
+    MAX_HISTORY: 50,
+    AUTO_SAVE_KEY: 'agentflow_canvas_autosave',
+    DEFAULT_NODE_WIDTH: 200,
+    DEFAULT_NODE_HEIGHT: 80,
+  };
+
+  // ============================================================
+  // Node Type Definitions
+  // ============================================================
+  const NODE_TYPES = {
+    agent: {
+      label: 'Agent',
+      icon: '🤖',
+      color: '#6366f1',
+      description: 'AI Agent Node',
+      inputs: ['prompt', 'context'],
+      outputs: ['response', 'error'],
+      properties: [
+        { key: 'model', label: 'Model', type: 'select', options: ['GPT-4o', 'Claude 3.5', 'GLM-5.1', 'DeepSeek', 'Qwen 2.5', 'Local LLM'], default: 'GPT-4o' },
+        { key: 'temperature', label: 'Temperature', type: 'number', min: 0, max: 2, step: 0.1, default: 0.7 },
+        { key: 'maxTokens', label: 'Max Tokens', type: 'number', min: 1, max: 128000, step: 1, default: 4096 },
+        { key: 'systemPrompt', label: 'System Prompt', type: 'textarea', default: 'You are a helpful AI assistant.' },
+      ]
+    },
+    tool: {
+      label: 'Tool',
+      icon: '🔧',
+      color: '#f59e0b',
+      description: 'Function Tool Node',
+      inputs: ['input', 'params'],
+      outputs: ['result', 'error'],
+      properties: [
+        { key: 'name', label: 'Tool Name', type: 'text', default: 'search' },
+        { key: 'description', label: 'Description', type: 'textarea', default: 'Search the web for information' },
+        { key: 'timeout', label: 'Timeout (ms)', type: 'number', min: 100, max: 60000, step: 100, default: 5000 },
+      ]
+    },
+    llm: {
+      label: 'LLM',
+      icon: '🧠',
+      color: '#8b5cf6',
+      description: 'Language Model Node',
+      inputs: ['messages', 'tools'],
+      outputs: ['completion', 'usage'],
+      properties: [
+        { key: 'provider', label: 'Provider', type: 'select', options: ['OpenAI', 'Anthropic', 'Google', 'DeepSeek', 'ZhipuAI', 'Ollama'], default: 'OpenAI' },
+        { key: 'model', label: 'Model', type: 'text', default: 'gpt-4o' },
+        { key: 'stream', label: 'Stream', type: 'checkbox', default: false },
+      ]
+    },
+    condition: {
+      label: 'Condition',
+      icon: '🔀',
+      color: '#10b981',
+      description: 'Conditional Branch Node',
+      inputs: ['input'],
+      outputs: ['true', 'false'],
+      properties: [
+        { key: 'expression', label: 'Condition', type: 'text', default: 'input.score > 0.8' },
+      ]
+    },
+    transform: {
+      label: 'Transform',
+      icon: '🔄',
+      color: '#06b6d4',
+      description: 'Data Transform Node',
+      inputs: ['data'],
+      outputs: ['output'],
+      properties: [
+        { key: 'operation', label: 'Operation', type: 'select', options: ['Extract', 'Filter', 'Map', 'Reduce', 'Sort', 'Format JSON', 'Template'], default: 'Extract' },
+        { key: 'expression', label: 'Expression', type: 'textarea', default: '' },
+      ]
+    },
+    input: {
+      label: 'Input',
+      icon: '📥',
+      color: '#3b82f6',
+      description: 'Workflow Input Node',
+      inputs: [],
+      outputs: ['data'],
+      properties: [
+        { key: 'name', label: 'Variable Name', type: 'text', default: 'user_input' },
+        { key: 'type', label: 'Data Type', type: 'select', options: ['string', 'number', 'boolean', 'object', 'array'], default: 'string' },
+        { key: 'default', label: 'Default Value', type: 'text', default: '' },
+      ]
+    },
+    output: {
+      label: 'Output',
+      icon: '📤',
+      color: '#ef4444',
+      description: 'Workflow Output Node',
+      inputs: ['data'],
+      outputs: [],
+      properties: [
+        { key: 'name', label: 'Output Name', type: 'text', default: 'result' },
+        { key: 'format', label: 'Format', type: 'select', options: ['JSON', 'Text', 'Markdown', 'HTML'], default: 'JSON' },
+      ]
+    },
+    memory: {
+      label: 'Memory',
+      icon: '💾',
+      color: '#ec4899',
+      description: 'Shared Memory Node',
+      inputs: ['read', 'write'],
+      outputs: ['data'],
+      properties: [
+        { key: 'scope', label: 'Scope', type: 'select', options: ['workflow', 'session', 'global'], default: 'workflow' },
+        { key: 'key', label: 'Key', type: 'text', default: 'shared_context' },
+      ]
+    },
+    http: {
+      label: 'HTTP',
+      icon: '🌐',
+      color: '#14b8a6',
+      description: 'HTTP Request Node',
+      inputs: ['url', 'body'],
+      outputs: ['response', 'error'],
+      properties: [
+        { key: 'method', label: 'Method', type: 'select', options: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'], default: 'GET' },
+        { key: 'url', label: 'URL', type: 'text', default: 'https://api.example.com' },
+        { key: 'headers', label: 'Headers (JSON)', type: 'textarea', default: '{"Content-Type": "application/json"}' },
+      ]
+    },
+    code: {
+      label: 'Code',
+      icon: '📝',
+      color: '#a855f7',
+      description: 'Custom Code Node',
+      inputs: ['input'],
+      outputs: ['output', 'error'],
+      properties: [
+        { key: 'language', label: 'Language', type: 'select', options: ['JavaScript', 'Python', 'TypeScript'], default: 'JavaScript' },
+        { key: 'code', label: 'Code', type: 'textarea', default: '// Your custom logic here\nreturn input;' },
+      ]
+    },
+    merge: {
+      label: 'Merge',
+      icon: '🔗',
+      color: '#f97316',
+      description: 'Merge Multiple Inputs',
+      inputs: ['input_a', 'input_b', 'input_c'],
+      outputs: ['merged'],
+      properties: [
+        { key: 'strategy', label: 'Strategy', type: 'select', options: ['Concat', 'Zip', 'Interleave', 'First Non-null'], default: 'Concat' },
+      ]
+    },
+    delay: {
+      label: 'Delay',
+      icon: '⏱️',
+      color: '#78716c',
+      description: 'Delay Node',
+      inputs: ['input'],
+      outputs: ['output'],
+      properties: [
+        { key: 'duration', label: 'Duration (ms)', type: 'number', min: 0, max: 3600000, step: 100, default: 1000 },
+      ]
+    },
+  };
+
+  // ============================================================
+  // Workflow Templates
+  // ============================================================
+  const TEMPLATES = {
+    'basic-chat': {
+      name: 'Basic Chat Agent',
+      description: 'Simple chat workflow with LLM response',
+      nodes: [
+        { id: 'n1', type: 'input', x: 80, y: 200, properties: { name: 'user_message', type: 'string' } },
+        { id: 'n2', type: 'llm', x: 380, y: 200, properties: { provider: 'OpenAI', model: 'gpt-4o', stream: true } },
+        { id: 'n3', type: 'output', x: 680, y: 200, properties: { name: 'response', format: 'Text' } },
+      ],
+      connections: [
+        { from: 'n1', fromPort: 'data', to: 'n2', toPort: 'messages' },
+        { from: 'n2', fromPort: 'completion', to: 'n3', toPort: 'data' },
+      ]
+    },
+    'rag-pipeline': {
+      name: 'RAG Pipeline',
+      description: 'Retrieval-Augmented Generation workflow',
+      nodes: [
+        { id: 'n1', type: 'input', x: 80, y: 150, properties: { name: 'query', type: 'string' } },
+        { id: 'n2', type: 'tool', x: 380, y: 80, properties: { name: 'vector_search', description: 'Search knowledge base' } },
+        { id: 'n3', type: 'tool', x: 380, y: 250, properties: { name: 'web_search', description: 'Search the web' } },
+        { id: 'n4', type: 'merge', x: 680, y: 150, properties: { strategy: 'Concat' } },
+        { id: 'n5', type: 'llm', x: 980, y: 150, properties: { provider: 'Anthropic', model: 'claude-3.5-sonnet' } },
+        { id: 'n6', type: 'output', x: 1280, y: 150, properties: { name: 'answer', format: 'Markdown' } },
+      ],
+      connections: [
+        { from: 'n1', fromPort: 'data', to: 'n2', toPort: 'input' },
+        { from: 'n1', fromPort: 'data', to: 'n3', toPort: 'input' },
+        { from: 'n2', fromPort: 'result', to: 'n4', toPort: 'input_a' },
+        { from: 'n3', fromPort: 'result', to: 'n4', toPort: 'input_b' },
+        { from: 'n4', fromPort: 'merged', to: 'n5', toPort: 'messages' },
+        { from: 'n5', fromPort: 'completion', to: 'n6', toPort: 'data' },
+      ]
+    },
+    'multi-agent': {
+      name: 'Multi-Agent Collaboration',
+      description: 'Multiple agents working together with shared memory',
+      nodes: [
+        { id: 'n1', type: 'input', x: 80, y: 200, properties: { name: 'task', type: 'string' } },
+        { id: 'n2', type: 'condition', x: 380, y: 200, properties: { expression: 'task.type === "research"' } },
+        { id: 'n3', type: 'agent', x: 680, y: 80, properties: { model: 'Claude 3.5', systemPrompt: 'You are a research analyst.' } },
+        { id: 'n4', type: 'agent', x: 680, y: 320, properties: { model: 'GPT-4o', systemPrompt: 'You are a code expert.' } },
+        { id: 'n5', type: 'memory', x: 980, y: 200, properties: { scope: 'workflow', key: 'shared_context' } },
+        { id: 'n6', type: 'merge', x: 980, y: 80, properties: { strategy: 'Concat' } },
+        { id: 'n7', type: 'llm', x: 1280, y: 140, properties: { provider: 'OpenAI', model: 'gpt-4o' } },
+        { id: 'n8', type: 'output', x: 1580, y: 140, properties: { name: 'final_result', format: 'Markdown' } },
+      ],
+      connections: [
+        { from: 'n1', fromPort: 'data', to: 'n2', toPort: 'input' },
+        { from: 'n2', fromPort: 'true', to: 'n3', toPort: 'prompt' },
+        { from: 'n2', fromPort: 'false', to: 'n4', toPort: 'prompt' },
+        { from: 'n3', fromPort: 'response', to: 'n5', toPort: 'write' },
+        { from: 'n4', fromPort: 'response', to: 'n5', toPort: 'write' },
+        { from: 'n3', fromPort: 'response', to: 'n6', toPort: 'input_a' },
+        { from: 'n4', fromPort: 'response', to: 'n6', toPort: 'input_b' },
+        { from: 'n6', fromPort: 'merged', to: 'n7', toPort: 'messages' },
+        { from: 'n5', fromPort: 'data', to: 'n7', toPort: 'tools' },
+        { from: 'n7', fromPort: 'completion', to: 'n8', toPort: 'data' },
+      ]
+    },
+    'tool-calling': {
+      name: 'Tool Calling Agent',
+      description: 'Agent with tool use capabilities',
+      nodes: [
+        { id: 'n1', type: 'input', x: 80, y: 200, properties: { name: 'request', type: 'string' } },
+        { id: 'n2', type: 'agent', x: 380, y: 200, properties: { model: 'Claude 3.5', systemPrompt: 'Use tools to help the user.' } },
+        { id: 'n3', type: 'condition', x: 680, y: 200, properties: { expression: 'response.tool_calls.length > 0' } },
+        { id: 'n4', type: 'tool', x: 980, y: 100, properties: { name: 'execute_tool', description: 'Execute the requested tool' } },
+        { id: 'n5', type: 'output', x: 980, y: 320, properties: { name: 'final_response', format: 'JSON' } },
+      ],
+      connections: [
+        { from: 'n1', fromPort: 'data', to: 'n2', toPort: 'prompt' },
+        { from: 'n2', fromPort: 'response', to: 'n3', toPort: 'input' },
+        { from: 'n3', fromPort: 'true', to: 'n4', toPort: 'input' },
+        { from: 'n4', fromPort: 'result', to: 'n2', toPort: 'context' },
+        { from: 'n3', fromPort: 'false', to: 'n5', toPort: 'data' },
+      ]
+    },
+    'data-pipeline': {
+      name: 'Data Processing Pipeline',
+      description: 'ETL-style data processing workflow',
+      nodes: [
+        { id: 'n1', type: 'http', x: 80, y: 200, properties: { method: 'GET', url: 'https://api.example.com/data' } },
+        { id: 'n2', type: 'transform', x: 380, y: 200, properties: { operation: 'Filter', expression: 'data.items.filter(i => i.active)' } },
+        { id: 'n3', type: 'code', x: 680, y: 200, properties: { language: 'JavaScript', code: 'return input.map(i => ({...i, processed: true}));' } },
+        { id: 'n4', type: 'http', x: 980, y: 200, properties: { method: 'POST', url: 'https://api.example.com/results' } },
+        { id: 'n5', type: 'output', x: 1280, y: 200, properties: { name: 'status', format: 'JSON' } },
+      ],
+      connections: [
+        { from: 'n1', fromPort: 'response', to: 'n2', toPort: 'data' },
+        { from: 'n2', fromPort: 'output', to: 'n3', toPort: 'input' },
+        { from: 'n3', fromPort: 'output', to: 'n4', toPort: 'body' },
+        { from: 'n4', fromPort: 'response', to: 'n5', toPort: 'data' },
+      ]
+    },
+  };
+
+  // ============================================================
+  // Utility Functions
+  // ============================================================
+  function generateId() {
+    return 'n' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
+  }
+
+  function clamp(val, min, max) {
+    return Math.min(Math.max(val, min), max);
+  }
+
+  function distance(x1, y1, x2, y2) {
+    return Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
+  }
+
+  function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return distance(px, py, x1, y1);
+    let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    t = clamp(t, 0, 1);
+    return distance(px, py, x1 + t * dx, y1 + t * dy);
+  }
+
+  function getBezierPoint(t, p0, p1, p2, p3) {
+    const u = 1 - t;
+    return {
+      x: u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x,
+      y: u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y,
+    };
+  }
+
+  function snapToGrid(val) {
+    return Math.round(val / CONFIG.GRID_SIZE) * CONFIG.GRID_SIZE;
+  }
+
+  function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  // ============================================================
+  // Main Application Class
+  // ============================================================
+  class AgentFlowCanvas {
+    constructor(container) {
+      this.container = container;
+      this.nodes = new Map();
+      this.connections = [];
+      this.selectedNode = null;
+      this.selectedConnection = null;
+      this.draggingNode = null;
+      this.dragOffset = { x: 0, y: 0 };
+      this.connectingFrom = null;
+      this.connectingPort = null;
+      this.tempLine = null;
+      this.pan = { x: 0, y: 0 };
+      this.zoom = 1;
+      this.isPanning = false;
+      this.panStart = { x: 0, y: 0 };
+      this.history = [];
+      this.historyIndex = -1;
+      this.theme = localStorage.getItem('agentflow_theme') || 'dark';
+      this.simulationRunning = false;
+      this.simulationStep = 0;
+      this.simulationActiveNodes = new Set();
+      this.simulationActiveConnections = new Set();
+      this.simulationTimer = null;
+
+      this.init();
+    }
+
+    init() {
+      this.createLayout();
+      this.createToolbar();
+      this.createSidebar();
+      this.createCanvas();
+      this.createPropertiesPanel();
+      this.bindEvents();
+      this.applyTheme();
+      this.loadAutoSave();
+      this.render();
+    }
+
+    // ============================================================
+    // Layout Creation
+    // ============================================================
+    createLayout() {
+      this.container.innerHTML = '';
+      this.container.classList.add('agentflow-app');
+
+      // Header
+      this.header = document.createElement('header');
+      this.header.className = 'af-header';
+      this.header.innerHTML = `
+        <div class="af-header-left">
+          <div class="af-logo">
+            <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+              <rect width="28" height="28" rx="6" fill="url(#logo-grad)"/>
+              <path d="M8 14L12 10L16 14L20 10" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M8 18L12 14L16 18L20 14" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+              <defs><linearGradient id="logo-grad" x1="0" y1="0" x2="28" y2="28"><stop stop-color="#6366f1"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
+            </svg>
+            <span class="af-title">AgentFlow Canvas</span>
+            <span class="af-version">v1.0.0</span>
+          </div>
+        </div>
+        <div class="af-header-center">
+          <div class="af-workflow-name" id="workflowName" contenteditable="true" spellcheck="false">Untitled Workflow</div>
+        </div>
+        <div class="af-header-right">
+          <button class="af-btn af-btn-icon" id="btnUndo" title="Undo (Ctrl+Z)">↩</button>
+          <button class="af-btn af-btn-icon" id="btnRedo" title="Redo (Ctrl+Y)">↪</button>
+          <button class="af-btn af-btn-icon" id="btnZoomIn" title="Zoom In">+</button>
+          <span class="af-zoom-label" id="zoomLabel">100%</span>
+          <button class="af-btn af-btn-icon" id="btnZoomOut" title="Zoom Out">−</button>
+          <button class="af-btn af-btn-icon" id="btnFitView" title="Fit View">⊞</button>
+          <div class="af-separator"></div>
+          <button class="af-btn af-btn-icon" id="btnTheme" title="Toggle Theme">🌙</button>
+          <button class="af-btn af-btn-primary" id="btnExport">Export</button>
+        </div>
+      `;
+      this.container.appendChild(this.header);
+
+      // Main area
+      this.mainArea = document.createElement('div');
+      this.mainArea.className = 'af-main';
+      this.container.appendChild(this.mainArea);
+    }
+
+    createToolbar() {
+      this.toolbar = document.createElement('div');
+      this.toolbar.className = 'af-toolbar';
+      this.toolbar.innerHTML = `
+        <div class="af-toolbar-group">
+          <button class="af-btn af-btn-tool active" data-tool="select" title="Select (V)">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 1l10 7-4 1-2 4-4-12z"/></svg>
+            Select
+          </button>
+          <button class="af-btn af-btn-tool" data-tool="connect" title="Connect (C)">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 8h4M10 8h4M6 8a2 2 0 104 0 2 2 0 00-4 0"/></svg>
+            Connect
+          </button>
+        </div>
+        <div class="af-toolbar-group">
+          <button class="af-btn af-btn-tool" id="btnSimulate" title="Simulate (Space)">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2l10 6-10 6V2z"/></svg>
+            Simulate
+          </button>
+          <button class="af-btn af-btn-tool" id="btnClear" title="Clear Canvas">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h12M5 4V3a1 1 0 011-1h4a1 1 0 011 1v1M6 7v5M10 7v5M3 4l1 9a1 1 0 001 1h6a1 1 0 001-1l1-9"/></svg>
+            Clear
+          </button>
+        </div>
+      `;
+      this.mainArea.appendChild(this.toolbar);
+    }
+
+    createSidebar() {
+      this.sidebar = document.createElement('div');
+      this.sidebar.className = 'af-sidebar';
+
+      // Node palette
+      const palette = document.createElement('div');
+      palette.className = 'af-palette';
+      palette.innerHTML = '<div class="af-palette-title">Node Palette</div>';
+
+      const paletteGrid = document.createElement('div');
+      paletteGrid.className = 'af-palette-grid';
+
+      for (const [type, def] of Object.entries(NODE_TYPES)) {
+        const item = document.createElement('div');
+        item.className = 'af-palette-item';
+        item.dataset.type = type;
+        item.draggable = true;
+        item.innerHTML = `
+          <div class="af-palette-icon" style="background:${def.color}">${def.icon}</div>
+          <div class="af-palette-label">${def.label}</div>
+        `;
+        item.addEventListener('dblclick', () => this.addNode(type, 400, 300));
+        paletteGrid.appendChild(item);
+      }
+
+      palette.appendChild(paletteGrid);
+      this.sidebar.appendChild(palette);
+
+      // Templates
+      const templates = document.createElement('div');
+      templates.className = 'af-templates';
+      templates.innerHTML = '<div class="af-palette-title">Templates</div>';
+
+      const templateList = document.createElement('div');
+      templateList.className = 'af-template-list';
+
+      for (const [key, tmpl] of Object.entries(TEMPLATES)) {
+        const item = document.createElement('div');
+        item.className = 'af-template-item';
+        item.innerHTML = `
+          <div class="af-template-name">${tmpl.name}</div>
+          <div class="af-template-desc">${tmpl.description}</div>
+        `;
+        item.addEventListener('click', () => this.loadTemplate(key));
+        templateList.appendChild(item);
+      }
+
+      templates.appendChild(templateList);
+      this.sidebar.appendChild(templates);
+
+      this.mainArea.appendChild(this.sidebar);
+    }
+
+    createCanvas() {
+      this.canvasWrapper = document.createElement('div');
+      this.canvasWrapper.className = 'af-canvas-wrapper';
+
+      this.canvas = document.createElement('div');
+      this.canvas.className = 'af-canvas';
+
+      // SVG layer for connections
+      this.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      this.svgLayer.classList.add('af-svg-layer');
+      this.svgLayer.setAttribute('width', '100%');
+      this.svgLayer.setAttribute('height', '100%');
+
+      // Defs for arrow markers
+      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      defs.innerHTML = `
+        <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="var(--af-connection-color)" />
+        </marker>
+        <marker id="arrowhead-active" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#22c55e" />
+        </marker>
+      `;
+      this.svgLayer.appendChild(defs);
+
+      this.connectionsGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      this.connectionsGroup.classList.add('af-connections');
+      this.svgLayer.appendChild(this.connectionsGroup);
+
+      // Temp connection line
+      this.tempLine = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      this.tempLine.classList.add('af-temp-line');
+      this.tempLine.setAttribute('fill', 'none');
+      this.tempLine.setAttribute('stroke', 'var(--af-accent)');
+      this.tempLine.setAttribute('stroke-width', '2');
+      this.tempLine.setAttribute('stroke-dasharray', '6 3');
+      this.tempLine.style.display = 'none';
+      this.svgLayer.appendChild(this.tempLine);
+
+      this.canvas.appendChild(this.svgLayer);
+
+      // Nodes layer
+      this.nodesLayer = document.createElement('div');
+      this.nodesLayer.classList.add('af-nodes-layer');
+      this.canvas.appendChild(this.nodesLayer);
+
+      this.canvasWrapper.appendChild(this.canvas);
+      this.mainArea.appendChild(this.canvasWrapper);
+
+      // Minimap
+      this.minimap = document.createElement('div');
+      this.minimap.className = 'af-minimap';
+      this.minimapCanvas = document.createElement('canvas');
+      this.minimapCanvas.width = 180;
+      this.minimapCanvas.height = 120;
+      this.minimap.appendChild(this.minimapCanvas);
+      this.canvasWrapper.appendChild(this.minimap);
+    }
+
+    createPropertiesPanel() {
+      this.propsPanel = document.createElement('div');
+      this.propsPanel.className = 'af-props-panel';
+      this.propsPanel.innerHTML = `
+        <div class="af-props-header">Properties</div>
+        <div class="af-props-content" id="propsContent">
+          <div class="af-props-empty">Select a node to view its properties</div>
+        </div>
+      `;
+      this.mainArea.appendChild(this.propsPanel);
+    }
+
+    // ============================================================
+    // Event Binding
+    // ============================================================
+    bindEvents() {
+      // Canvas events
+      this.canvasWrapper.addEventListener('mousedown', (e) => this.onCanvasMouseDown(e));
+      this.canvasWrapper.addEventListener('mousemove', (e) => this.onCanvasMouseMove(e));
+      this.canvasWrapper.addEventListener('mouseup', (e) => this.onCanvasMouseUp(e));
+      this.canvasWrapper.addEventListener('wheel', (e) => this.onCanvasWheel(e), { passive: false });
+      this.canvasWrapper.addEventListener('dblclick', (e) => this.onCanvasDblClick(e));
+
+      // Drag from palette
+      this.sidebar.addEventListener('dragstart', (e) => {
+        const item = e.target.closest('.af-palette-item');
+        if (item) {
+          e.dataTransfer.setData('nodeType', item.dataset.type);
+          e.dataTransfer.effectAllowed = 'copy';
+        }
+      });
+
+      this.canvasWrapper.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      });
+
+      this.canvasWrapper.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const nodeType = e.dataTransfer.getData('nodeType');
+        if (nodeType && NODE_TYPES[nodeType]) {
+          const rect = this.canvasWrapper.getBoundingClientRect();
+          const x = (e.clientX - rect.left - this.pan.x) / this.zoom;
+          const y = (e.clientY - rect.top - this.pan.y) / this.zoom;
+          this.addNode(nodeType, snapToGrid(x), snapToGrid(y));
+        }
+      });
+
+      // Toolbar buttons
+      document.querySelectorAll('[data-tool]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+        });
+      });
+
+      document.getElementById('btnUndo').addEventListener('click', () => this.undo());
+      document.getElementById('btnRedo').addEventListener('click', () => this.redo());
+      document.getElementById('btnZoomIn').addEventListener('click', () => this.setZoom(this.zoom + CONFIG.ZOOM_STEP));
+      document.getElementById('btnZoomOut').addEventListener('click', () => this.setZoom(this.zoom - CONFIG.ZOOM_STEP));
+      document.getElementById('btnFitView').addEventListener('click', () => this.fitView());
+      document.getElementById('btnTheme').addEventListener('click', () => this.toggleTheme());
+      document.getElementById('btnExport').addEventListener('click', () => this.showExportMenu());
+      document.getElementById('btnSimulate').addEventListener('click', () => this.toggleSimulation());
+      document.getElementById('btnClear').addEventListener('click', () => this.clearCanvas());
+
+      // Keyboard shortcuts
+      document.addEventListener('keydown', (e) => this.onKeyDown(e));
+
+      // Window resize
+      window.addEventListener('resize', () => this.render());
+    }
+
+    // ============================================================
+    // Canvas Mouse Events
+    // ============================================================
+    getCanvasPoint(e) {
+      const rect = this.canvasWrapper.getBoundingClientRect();
+      return {
+        x: (e.clientX - rect.left - this.pan.x) / this.zoom,
+        y: (e.clientY - rect.top - this.pan.y) / this.zoom,
+      };
+    }
+
+    onCanvasMouseDown(e) {
+      if (e.target.closest('.af-props-panel') || e.target.closest('.af-sidebar') || e.target.closest('.af-toolbar') || e.target.closest('.af-header')) return;
+
+      const point = this.getCanvasPoint(e);
+
+      // Check if clicking on a port
+      const portInfo = this.findPortAt(point.x, point.y);
+      if (portInfo && e.button === 0) {
+        this.connectingFrom = portInfo.nodeId;
+        this.connectingPort = portInfo;
+        this.tempLine.style.display = 'block';
+        e.preventDefault();
+        return;
+      }
+
+      // Check if clicking on a node
+      const nodeEl = e.target.closest('.af-node');
+      if (nodeEl && e.button === 0) {
+        const nodeId = nodeEl.dataset.id;
+        this.selectNode(nodeId);
+        this.draggingNode = nodeId;
+        const node = this.nodes.get(nodeId);
+        this.dragOffset = {
+          x: point.x - node.x,
+          y: point.y - node.y,
+        };
+        e.preventDefault();
+        return;
+      }
+
+      // Check if clicking on a connection
+      const connInfo = this.findConnectionAt(point.x, point.y);
+      if (connInfo) {
+        this.selectConnection(connInfo.index);
+        e.preventDefault();
+        return;
+      }
+
+      // Start panning
+      if (e.button === 0 || e.button === 1) {
+        this.isPanning = true;
+        this.panStart = { x: e.clientX - this.pan.x, y: e.clientY - this.pan.y };
+        this.canvasWrapper.style.cursor = 'grabbing';
+        this.deselectAll();
+        e.preventDefault();
+      }
+    }
+
+    onCanvasMouseMove(e) {
+      const point = this.getCanvasPoint(e);
+
+      // Update temp connection line
+      if (this.connectingFrom) {
+        const fromPort = this.getPortPosition(this.connectingFrom, this.connectingPort.name, this.connectingPort.isOutput);
+        const dx = Math.abs(point.x - fromPort.x) * 0.5;
+        const d = `M ${fromPort.x} ${fromPort.y} C ${fromPort.x + dx} ${fromPort.y}, ${point.x - dx} ${point.y}, ${point.x} ${point.y}`;
+        this.tempLine.setAttribute('d', d);
+        return;
+      }
+
+      // Drag node
+      if (this.draggingNode) {
+        const node = this.nodes.get(this.draggingNode);
+        node.x = snapToGrid(point.x - this.dragOffset.x);
+        node.y = snapToGrid(point.y - this.dragOffset.y);
+        this.renderNode(this.draggingNode);
+        this.renderConnections();
+        this.updateMinimap();
+        return;
+      }
+
+      // Pan canvas
+      if (this.isPanning) {
+        this.pan.x = e.clientX - this.panStart.x;
+        this.pan.y = e.clientY - this.panStart.y;
+        this.updateTransform();
+        return;
+      }
+
+      // Hover effects on ports
+      const portInfo = this.findPortAt(point.x, point.y);
+      const allPorts = this.canvas.querySelectorAll('.af-port');
+      allPorts.forEach(p => p.classList.remove('af-port-hover'));
+      if (portInfo) {
+        const portEl = this.canvas.querySelector(`.af-node[data-id="${portInfo.nodeId}"] .af-port[data-port="${portInfo.name}"][data-dir="${portInfo.isOutput ? 'output' : 'input'}"]`);
+        if (portEl) portEl.classList.add('af-port-hover');
+        this.canvasWrapper.style.cursor = 'crosshair';
+      } else {
+        const nodeEl = e.target.closest('.af-node');
+        this.canvasWrapper.style.cursor = nodeEl ? 'move' : 'grab';
+      }
+    }
+
+    onCanvasMouseUp(e) {
+      const point = this.getCanvasPoint(e);
+
+      // Complete connection
+      if (this.connectingFrom) {
+        const portInfo = this.findPortAt(point.x, point.y);
+        if (portInfo && portInfo.nodeId !== this.connectingFrom) {
+          const fromIsOutput = this.connectingPort.isOutput;
+          const toIsOutput = portInfo.isOutput;
+
+          if (fromIsOutput !== toIsOutput) {
+            const fromNode = fromIsOutput ? this.connectingFrom : portInfo.nodeId;
+            const fromPort = fromIsOutput ? this.connectingPort.name : portInfo.name;
+            const toNode = fromIsOutput ? portInfo.nodeId : this.connectingFrom;
+            const toPort = fromIsOutput ? portInfo.name : this.connectingPort.name;
+
+            // Check for duplicate
+            const exists = this.connections.some(c =>
+              c.from === fromNode && c.fromPort === fromPort && c.to === toNode && c.toPort === toPort
+            );
+
+            if (!exists) {
+              this.addConnection(fromNode, fromPort, toNode, toPort);
+            }
+          }
+        }
+        this.connectingFrom = null;
+        this.connectingPort = null;
+        this.tempLine.style.display = 'none';
+      }
+
+      // End node drag
+      if (this.draggingNode) {
+        this.saveHistory();
+        this.draggingNode = null;
+      }
+
+      // End panning
+      if (this.isPanning) {
+        this.isPanning = false;
+        this.canvasWrapper.style.cursor = 'grab';
+      }
+    }
+
+    onCanvasWheel(e) {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? -CONFIG.ZOOM_STEP : CONFIG.ZOOM_STEP;
+      const newZoom = clamp(this.zoom + delta, CONFIG.MIN_ZOOM, CONFIG.MAX_ZOOM);
+
+      // Zoom toward cursor
+      const rect = this.canvasWrapper.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+
+      this.pan.x = mx - (mx - this.pan.x) * (newZoom / this.zoom);
+      this.pan.y = my - (my - this.pan.y) * (newZoom / this.zoom);
+
+      this.setZoom(newZoom);
+    }
+
+    onCanvasDblClick(e) {
+      const nodeEl = e.target.closest('.af-node');
+      if (nodeEl) {
+        const nodeId = nodeEl.dataset.id;
+        const node = this.nodes.get(nodeId);
+        // Quick add connected node
+        const typeDef = NODE_TYPES[node.type];
+        if (typeDef.outputs.length > 0) {
+          const newType = prompt('Add connected node type:\n' + Object.keys(NODE_TYPES).join(', '));
+          if (newType && NODE_TYPES[newType]) {
+            const newNodeId = this.addNode(newType, node.x + 280, node.y);
+            if (typeDef.outputs.length > 0) {
+              this.addConnection(nodeId, typeDef.outputs[0], newNodeId, NODE_TYPES[newType].inputs[0] || 'input');
+            }
+          }
+        }
+      }
+    }
+
+    onKeyDown(e) {
+      // Don't capture when editing text
+      if (e.target.isContentEditable || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (this.selectedNode) {
+          this.deleteNode(this.selectedNode);
+          e.preventDefault();
+        } else if (this.selectedConnection !== null) {
+          this.deleteConnection(this.selectedConnection);
+          e.preventDefault();
+        }
+      }
+
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key === 'z') { e.preventDefault(); this.undo(); }
+        if (e.key === 'y') { e.preventDefault(); this.redo(); }
+        if (e.key === 's') { e.preventDefault(); this.exportJSON(); }
+        if (e.key === 'a') { e.preventDefault(); this.selectAll(); }
+      }
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        this.toggleSimulation();
+      }
+
+      if (e.key === 'v') {
+        document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active'));
+        document.querySelector('[data-tool="select"]').classList.add('active');
+      }
+      if (e.key === 'c' && !e.ctrlKey && !e.metaKey) {
+        document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active'));
+        document.querySelector('[data-tool="connect"]').classList.add('active');
+      }
+    }
+
+    // ============================================================
+    // Node Operations
+    // ============================================================
+    addNode(type, x, y, properties) {
+      const typeDef = NODE_TYPES[type];
+      if (!typeDef) return null;
+
+      const id = generateId();
+      const node = {
+        id,
+        type,
+        x: snapToGrid(x),
+        y: snapToGrid(y),
+        width: CONFIG.DEFAULT_NODE_WIDTH,
+        height: CONFIG.DEFAULT_NODE_HEIGHT,
+        properties: properties || {},
+        label: typeDef.label,
+      };
+
+      // Set default properties
+      for (const prop of typeDef.properties) {
+        if (!(prop.key in node.properties)) {
+          node.properties[prop.key] = prop.default;
+        }
+      }
+
+      this.nodes.set(id, node);
+      this.renderNode(id);
+      this.selectNode(id);
+      this.saveHistory();
+      this.updateMinimap();
+      return id;
+    }
+
+    deleteNode(nodeId) {
+      this.nodes.delete(nodeId);
+      this.connections = this.connections.filter(c => c.from !== nodeId && c.to !== nodeId);
+
+      const nodeEl = this.canvas.querySelector(`.af-node[data-id="${nodeId}"]`);
+      if (nodeEl) nodeEl.remove();
+
+      if (this.selectedNode === nodeId) this.selectedNode = null;
+      this.renderConnections();
+      this.updatePropertiesPanel();
+      this.saveHistory();
+      this.updateMinimap();
+    }
+
+    selectNode(nodeId) {
+      this.deselectAll();
+      this.selectedNode = nodeId;
+      const nodeEl = this.canvas.querySelector(`.af-node[data-id="${nodeId}"]`);
+      if (nodeEl) nodeEl.classList.add('af-node-selected');
+      this.updatePropertiesPanel();
+    }
+
+    selectConnection(index) {
+      this.deselectAll();
+      this.selectedConnection = index;
+      this.renderConnections();
+    }
+
+    deselectAll() {
+      this.selectedNode = null;
+      this.selectedConnection = null;
+      this.canvas.querySelectorAll('.af-node-selected').forEach(el => el.classList.remove('af-node-selected'));
+      this.renderConnections();
+      this.updatePropertiesPanel();
+    }
+
+    selectAll() {
+      this.nodes.forEach((node, id) => {
+        const nodeEl = this.canvas.querySelector(`.af-node[data-id="${id}"]`);
+        if (nodeEl) nodeEl.classList.add('af-node-selected');
+      });
+    }
+
+    // ============================================================
+    // Connection Operations
+    // ============================================================
+    addConnection(from, fromPort, to, toPort) {
+      this.connections.push({ from, fromPort, to, toPort });
+      this.renderConnections();
+      this.saveHistory();
+      this.updateMinimap();
+    }
+
+    deleteConnection(index) {
+      this.connections.splice(index, 1);
+      this.selectedConnection = null;
+      this.renderConnections();
+      this.saveHistory();
+      this.updateMinimap();
+    }
+
+    findPortAt(x, y) {
+      for (const [nodeId, node] of this.nodes) {
+        const typeDef = NODE_TYPES[node.type];
+        // Check output ports
+        for (const portName of typeDef.outputs) {
+          const pos = this.getPortPosition(nodeId, portName, true);
+          if (distance(x, y, pos.x, pos.y) < CONFIG.PORT_HIT_RADIUS) {
+            return { nodeId, name: portName, isOutput: true };
+          }
+        }
+        // Check input ports
+        for (const portName of typeDef.inputs) {
+          const pos = this.getPortPosition(nodeId, portName, false);
+          if (distance(x, y, pos.x, pos.y) < CONFIG.PORT_HIT_RADIUS) {
+            return { nodeId, name: portName, isOutput: false };
+          }
+        }
+      }
+      return null;
+    }
+
+    findConnectionAt(x, y) {
+      for (let i = 0; i < this.connections.length; i++) {
+        const conn = this.connections[i];
+        const fromPos = this.getPortPosition(conn.from, conn.fromPort, true);
+        const toPos = this.getPortPosition(conn.to, conn.toPort, false);
+
+        // Sample bezier curve points
+        const p0 = fromPos;
+        const p3 = toPos;
+        const dx = Math.abs(p3.x - p0.x) * 0.5;
+        const p1 = { x: p0.x + dx, y: p0.y };
+        const p2 = { x: p3.x - dx, y: p3.y };
+
+        for (let t = 0; t <= 1; t += 0.05) {
+          const pt = getBezierPoint(t, p0, p1, p2, p3);
+          if (distance(x, y, pt.x, pt.y) < CONFIG.CONNECTION_HIT_WIDTH) {
+            return { index: i };
+          }
+        }
+      }
+      return null;
+    }
+
+    getPortPosition(nodeId, portName, isOutput) {
+      const node = this.nodes.get(nodeId);
+      if (!node) return { x: 0, y: 0 };
+
+      const typeDef = NODE_TYPES[node.type];
+      const ports = isOutput ? typeDef.outputs : typeDef.inputs;
+      const portIndex = ports.indexOf(portName);
+      const totalPorts = ports.length;
+      const portSpacing = Math.min(24, node.height / (totalPorts + 1));
+
+      const x = isOutput ? node.x + node.width : node.x;
+      const y = node.y + (portIndex + 1) * (node.height / (totalPorts + 1));
+
+      return { x, y };
+    }
+
+    // ============================================================
+    // Rendering
+    // ============================================================
+    render() {
+      this.updateTransform();
+      this.renderConnections();
+      this.nodes.forEach((_, id) => this.renderNode(id));
+      this.updateMinimap();
+      document.getElementById('zoomLabel').textContent = Math.round(this.zoom * 100) + '%';
+    }
+
+    renderNode(nodeId) {
+      const node = this.nodes.get(nodeId);
+      if (!node) return;
+
+      const typeDef = NODE_TYPES[node.type];
+      let nodeEl = this.canvas.querySelector(`.af-node[data-id="${nodeId}"]`);
+
+      if (!nodeEl) {
+        nodeEl = document.createElement('div');
+        nodeEl.className = 'af-node';
+        nodeEl.dataset.id = nodeId;
+        this.nodesLayer.appendChild(nodeEl);
+      }
+
+      nodeEl.style.left = node.x + 'px';
+      nodeEl.style.top = node.y + 'px';
+      nodeEl.style.width = node.width + 'px';
+      nodeEl.style.borderColor = typeDef.color;
+
+      // Build ports HTML
+      let inputPortsHTML = typeDef.inputs.map(name =>
+        `<div class="af-port af-port-input" data-port="${name}" data-dir="input" title="${name}">
+          <div class="af-port-dot" style="background:${typeDef.color}"></div>
+          <span class="af-port-label">${name}</span>
+        </div>`
+      ).join('');
+
+      let outputPortsHTML = typeDef.outputs.map(name =>
+        `<div class="af-port af-port-output" data-port="${name}" data-dir="output" title="${name}">
+          <span class="af-port-label">${name}</span>
+          <div class="af-port-dot" style="background:${typeDef.color}"></div>
+        </div>`
+      ).join('');
+
+      nodeEl.innerHTML = `
+        <div class="af-node-header" style="background:${typeDef.color}">
+          <span class="af-node-icon">${typeDef.icon}</span>
+          <span class="af-node-type">${typeDef.label}</span>
+          <button class="af-node-delete" title="Delete Node">×</button>
+        </div>
+        <div class="af-node-body">
+          <div class="af-node-label" contenteditable="true" data-field="label">${node.label}</div>
+          <div class="af-node-ports af-node-inputs">${inputPortsHTML}</div>
+          <div class="af-node-ports af-node-outputs">${outputPortsHTML}</div>
+        </div>
+      `;
+
+      // Node delete button
+      nodeEl.querySelector('.af-node-delete').addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.deleteNode(nodeId);
+      });
+
+      // Label editing
+      nodeEl.querySelector('[data-field="label"]').addEventListener('blur', (e) => {
+        node.label = e.target.textContent;
+        this.saveHistory();
+      });
+
+      // Port click for connecting
+      nodeEl.querySelectorAll('.af-port').forEach(portEl => {
+        portEl.addEventListener('mousedown', (e) => {
+          e.stopPropagation();
+          const portName = portEl.dataset.port;
+          const isOutput = portEl.dataset.dir === 'output';
+          this.connectingFrom = nodeId;
+          this.connectingPort = { nodeId, name: portName, isOutput };
+          this.tempLine.style.display = 'block';
+        });
+      });
+    }
+
+    renderConnections() {
+      // Clear existing
+      while (this.connectionsGroup.firstChild) {
+        this.connectionsGroup.removeChild(this.connectionsGroup.firstChild);
+      }
+
+      for (let i = 0; i < this.connections.length; i++) {
+        const conn = this.connections[i];
+        const fromNode = this.nodes.get(conn.from);
+        const toNode = this.nodes.get(conn.to);
+        if (!fromNode || !toNode) continue;
+
+        const fromPos = this.getPortPosition(conn.from, conn.fromPort, true);
+        const toPos = this.getPortPosition(conn.to, conn.toPort, false);
+
+        const fromTypeDef = NODE_TYPES[fromNode.type];
+        const dx = Math.max(Math.abs(toPos.x - fromPos.x) * 0.5, 50);
+
+        const d = `M ${fromPos.x} ${fromPos.y} C ${fromPos.x + dx} ${fromPos.y}, ${toPos.x - dx} ${toPos.y}, ${toPos.x} ${toPos.y}`;
+
+        // Hit area (invisible wider path)
+        const hitPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        hitPath.setAttribute('d', d);
+        hitPath.setAttribute('fill', 'none');
+        hitPath.setAttribute('stroke', 'transparent');
+        hitPath.setAttribute('stroke-width', CONFIG.CONNECTION_HIT_WIDTH);
+        hitPath.style.cursor = 'pointer';
+        hitPath.style.pointerEvents = 'stroke';
+        const idx = i;
+        hitPath.addEventListener('click', () => this.selectConnection(idx));
+        this.connectionsGroup.appendChild(hitPath);
+
+        // Visible path
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', d);
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', fromTypeDef ? fromTypeDef.color : 'var(--af-connection-color)');
+        path.setAttribute('stroke-width', '2');
+        path.setAttribute('marker-end', 'url(#arrowhead)');
+
+        if (this.selectedConnection === i) {
+          path.setAttribute('stroke-width', '3');
+          path.setAttribute('stroke-dasharray', '8 4');
+          path.style.animation = 'af-dash-flow 0.5s linear infinite';
+        }
+
+        if (this.simulationRunning && this.simulationActiveConnections.has(i)) {
+          path.setAttribute('stroke', '#22c55e');
+          path.setAttribute('stroke-width', '3');
+          path.setAttribute('marker-end', 'url(#arrowhead-active)');
+          path.style.animation = 'af-dash-flow 0.3s linear infinite';
+        }
+
+        this.connectionsGroup.appendChild(path);
+
+        // Connection label
+        const midPoint = getBezierPoint(0.5,
+          fromPos,
+          { x: fromPos.x + dx, y: fromPos.y },
+          { x: toPos.x - dx, y: toPos.y },
+          toPos
+        );
+
+        const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        label.setAttribute('x', midPoint.x);
+        label.setAttribute('y', midPoint.y - 8);
+        label.setAttribute('text-anchor', 'middle');
+        label.setAttribute('fill', 'var(--af-text-muted)');
+        label.setAttribute('font-size', '10');
+        label.textContent = `${conn.fromPort} → ${conn.toPort}`;
+        this.connectionsGroup.appendChild(label);
+      }
+    }
+
+    updateTransform() {
+      this.canvas.style.transform = `translate(${this.pan.x}px, ${this.pan.y}px) scale(${this.zoom})`;
+      this.canvas.style.transformOrigin = '0 0';
+    }
+
+    // ============================================================
+    // Properties Panel
+    // ============================================================
+    updatePropertiesPanel() {
+      const content = document.getElementById('propsContent');
+
+      if (!this.selectedNode) {
+        content.innerHTML = '<div class="af-props-empty">Select a node to view its properties</div>';
+        return;
+      }
+
+      const node = this.nodes.get(this.selectedNode);
+      if (!node) return;
+
+      const typeDef = NODE_TYPES[node.type];
+      let html = `
+        <div class="af-props-node-info">
+          <div class="af-props-node-icon" style="background:${typeDef.color}">${typeDef.icon}</div>
+          <div>
+            <div class="af-props-node-type">${typeDef.label}</div>
+            <div class="af-props-node-desc">${typeDef.description}</div>
+          </div>
+        </div>
+        <div class="af-props-section">
+          <div class="af-props-section-title">General</div>
+          <div class="af-props-field">
+            <label>ID</label>
+            <input type="text" value="${node.id}" readonly class="af-props-readonly">
+          </div>
+          <div class="af-props-field">
+            <label>Label</label>
+            <input type="text" value="${node.label}" data-prop="label">
+          </div>
+          <div class="af-props-field">
+            <label>Position</label>
+            <div class="af-props-row">
+              <input type="number" value="${node.x}" data-prop="x" step="20">
+              <input type="number" value="${node.y}" data-prop="y" step="20">
+            </div>
+          </div>
+        </div>
+      `;
+
+      if (typeDef.properties.length > 0) {
+        html += `<div class="af-props-section"><div class="af-props-section-title">Configuration</div>`;
+
+        for (const prop of typeDef.properties) {
+          const value = node.properties[prop.key] ?? prop.default;
+
+          html += `<div class="af-props-field"><label>${prop.label}</label>`;
+
+          switch (prop.type) {
+            case 'text':
+              html += `<input type="text" value="${value}" data-prop="properties.${prop.key}">`;
+              break;
+            case 'number':
+              html += `<input type="number" value="${value}" data-prop="properties.${prop.key}" min="${prop.min}" max="${prop.max}" step="${prop.step}">`;
+              break;
+            case 'select':
+              html += `<select data-prop="properties.${prop.key}">`;
+              for (const opt of prop.options) {
+                html += `<option value="${opt}" ${opt === value ? 'selected' : ''}>${opt}</option>`;
+              }
+              html += `</select>`;
+              break;
+            case 'textarea':
+              html += `<textarea data-prop="properties.${prop.key}" rows="3">${value}</textarea>`;
+              break;
+            case 'checkbox':
+              html += `<label class="af-props-checkbox"><input type="checkbox" data-prop="properties.${prop.key}" ${value ? 'checked' : ''}><span>${value ? 'Enabled' : 'Disabled'}</span></label>`;
+              break;
+          }
+
+          html += `</div>`;
+        }
+
+        html += `</div>`;
+      }
+
+      // Connections info
+      const inConns = this.connections.filter(c => c.to === node.id);
+      const outConns = this.connections.filter(c => c.from === node.id);
+
+      if (inConns.length > 0 || outConns.length > 0) {
+        html += `<div class="af-props-section"><div class="af-props-section-title">Connections</div>`;
+        for (const c of inConns) {
+          const fromNode = this.nodes.get(c.from);
+          html += `<div class="af-props-conn">← ${fromNode ? fromNode.label : c.from}.${c.fromPort}</div>`;
+        }
+        for (const c of outConns) {
+          const toNode = this.nodes.get(c.to);
+          html += `<div class="af-props-conn">→ ${toNode ? toNode.label : c.to}.${c.toPort}</div>`;
+        }
+        html += `</div>`;
+      }
+
+      content.innerHTML = html;
+
+      // Bind property changes
+      content.querySelectorAll('[data-prop]').forEach(input => {
+        const handler = () => {
+          const propPath = input.dataset.prop;
+          if (propPath.startsWith('properties.')) {
+            const key = propPath.replace('properties.', '');
+            if (input.type === 'checkbox') {
+              node.properties[key] = input.checked;
+              input.nextElementSibling.textContent = input.checked ? 'Enabled' : 'Disabled';
+            } else if (input.type === 'number') {
+              node.properties[key] = parseFloat(input.value);
+            } else {
+              node.properties[key] = input.value;
+            }
+          } else if (propPath === 'label') {
+            node.label = input.value;
+            this.renderNode(node.id);
+          } else if (propPath === 'x') {
+            node.x = parseInt(input.value) || 0;
+            this.renderNode(node.id);
+            this.renderConnections();
+          } else if (propPath === 'y') {
+            node.y = parseInt(input.value) || 0;
+            this.renderNode(node.id);
+            this.renderConnections();
+          }
+        };
+        input.addEventListener('change', handler);
+        input.addEventListener('input', handler);
+      });
+    }
+
+    // ============================================================
+    // History (Undo/Redo)
+    // ============================================================
+    saveHistory() {
+      const state = this.getState();
+      this.history = this.history.slice(0, this.historyIndex + 1);
+      this.history.push(state);
+      if (this.history.length > CONFIG.MAX_HISTORY) this.history.shift();
+      this.historyIndex = this.history.length - 1;
+      this.autoSave();
+    }
+
+    undo() {
+      if (this.historyIndex > 0) {
+        this.historyIndex--;
+        this.loadState(this.history[this.historyIndex]);
+      }
+    }
+
+    redo() {
+      if (this.historyIndex < this.history.length - 1) {
+        this.historyIndex++;
+        this.loadState(this.history[this.historyIndex]);
+      }
+    }
+
+    // ============================================================
+    // State Management
+    // ============================================================
+    getState() {
+      return {
+        nodes: Array.from(this.nodes.entries()).map(([id, n]) => ({ id, ...n })),
+        connections: deepClone(this.connections),
+        pan: { ...this.pan },
+        zoom: this.zoom,
+        workflowName: document.getElementById('workflowName').textContent,
+      };
+    }
+
+    loadState(state) {
+      this.nodes.clear();
+      this.nodesLayer.innerHTML = '';
+
+      for (const nodeData of state.nodes) {
+        const { id, ...rest } = nodeData;
+        this.nodes.set(id, rest);
+      }
+
+      this.connections = state.connections;
+      this.pan = state.pan;
+      this.zoom = state.zoom;
+
+      if (state.workflowName) {
+        document.getElementById('workflowName').textContent = state.workflowName;
+      }
+
+      this.render();
+      this.deselectAll();
+    }
+
+    autoSave() {
+      try {
+        localStorage.setItem(CONFIG.AUTO_SAVE_KEY, JSON.stringify(this.getState()));
+      } catch (e) { /* ignore */ }
+    }
+
+    loadAutoSave() {
+      try {
+        const saved = localStorage.getItem(CONFIG.AUTO_SAVE_KEY);
+        if (saved) {
+          const state = JSON.parse(saved);
+          if (state.nodes && state.nodes.length > 0) {
+            this.loadState(state);
+            this.history = [state];
+            this.historyIndex = 0;
+            return;
+          }
+        }
+      } catch (e) { /* ignore */ }
+      // Save initial empty state
+      this.saveHistory();
+    }
+
+    // ============================================================
+    // Templates
+    // ============================================================
+    loadTemplate(key) {
+      const tmpl = TEMPLATES[key];
+      if (!tmpl) return;
+
+      this.nodes.clear();
+      this.nodesLayer.innerHTML = '';
+      this.connections = [];
+
+      for (const nodeData of tmpl.nodes) {
+        const node = {
+          id: nodeData.id,
+          type: nodeData.type,
+          x: nodeData.x,
+          y: nodeData.y,
+          width: CONFIG.DEFAULT_NODE_WIDTH,
+          height: CONFIG.DEFAULT_NODE_HEIGHT,
+          properties: { ...nodeData.properties },
+          label: NODE_TYPES[nodeData.type].label,
+        };
+        this.nodes.set(nodeData.id, node);
+      }
+
+      this.connections = deepClone(tmpl.connections);
+      document.getElementById('workflowName').textContent = tmpl.name;
+      this.render();
+      this.saveHistory();
+    }
+
+    // ============================================================
+    // Zoom & View
+    // ============================================================
+    setZoom(newZoom) {
+      this.zoom = clamp(newZoom, CONFIG.MIN_ZOOM, CONFIG.MAX_ZOOM);
+      this.updateTransform();
+      document.getElementById('zoomLabel').textContent = Math.round(this.zoom * 100) + '%';
+    }
+
+    fitView() {
+      if (this.nodes.size === 0) {
+        this.pan = { x: 0, y: 0 };
+        this.zoom = 1;
+        this.updateTransform();
+        return;
+      }
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      this.nodes.forEach(node => {
+        minX = Math.min(minX, node.x);
+        minY = Math.min(minY, node.y);
+        maxX = Math.max(maxX, node.x + node.width);
+        maxY = Math.max(maxY, node.y + node.height);
+      });
+
+      const rect = this.canvasWrapper.getBoundingClientRect();
+      const padding = 80;
+      const contentW = maxX - minX + padding * 2;
+      const contentH = maxY - minY + padding * 2;
+
+      this.zoom = clamp(Math.min(rect.width / contentW, rect.height / contentH), CONFIG.MIN_ZOOM, CONFIG.MAX_ZOOM);
+      this.pan.x = (rect.width - contentW * this.zoom) / 2 - (minX - padding) * this.zoom;
+      this.pan.y = (rect.height - contentH * this.zoom) / 2 - (minY - padding) * this.zoom;
+
+      this.updateTransform();
+      document.getElementById('zoomLabel').textContent = Math.round(this.zoom * 100) + '%';
+    }
+
+    // ============================================================
+    // Minimap
+    // ============================================================
+    updateMinimap() {
+      const canvas = this.minimapCanvas;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (this.nodes.size === 0) return;
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      this.nodes.forEach(node => {
+        minX = Math.min(minX, node.x);
+        minY = Math.min(minY, node.y);
+        maxX = Math.max(maxX, node.x + node.width);
+        maxY = Math.max(maxY, node.y + node.height);
+      });
+
+      const padding = 20;
+      const scaleX = (canvas.width - padding * 2) / (maxX - minX + 100);
+      const scaleY = (canvas.height - padding * 2) / (maxY - minY + 100);
+      const scale = Math.min(scaleX, scaleY);
+
+      const offsetX = (canvas.width - (maxX - minX) * scale) / 2;
+      const offsetY = (canvas.height - (maxY - minY) * scale) / 2;
+
+      // Draw connections
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
+      ctx.lineWidth = 1;
+      for (const conn of this.connections) {
+        const fromNode = this.nodes.get(conn.from);
+        const toNode = this.nodes.get(conn.to);
+        if (!fromNode || !toNode) continue;
+        ctx.beginPath();
+        ctx.moveTo(offsetX + (fromNode.x + fromNode.width - minX) * scale, offsetY + (fromNode.y + fromNode.height / 2 - minY) * scale);
+        ctx.lineTo(offsetX + (toNode.x - minX) * scale, offsetY + (toNode.y + toNode.height / 2 - minY) * scale);
+        ctx.stroke();
+      }
+
+      // Draw nodes
+      this.nodes.forEach((node) => {
+        const typeDef = NODE_TYPES[node.type];
+        ctx.fillStyle = typeDef.color;
+        ctx.globalAlpha = 0.7;
+        const nx = offsetX + (node.x - minX) * scale;
+        const ny = offsetY + (node.y - minY) * scale;
+        const nw = node.width * scale;
+        const nh = node.height * scale;
+        ctx.fillRect(nx, ny, Math.max(nw, 4), Math.max(nh, 3));
+        ctx.globalAlpha = 1;
+      });
+
+      // Draw viewport
+      const rect = this.canvasWrapper.getBoundingClientRect();
+      const vpX = offsetX + (-this.pan.x / this.zoom - minX) * scale;
+      const vpY = offsetY + (-this.pan.y / this.zoom - minY) * scale;
+      const vpW = (rect.width / this.zoom) * scale;
+      const vpH = (rect.height / this.zoom) * scale;
+      ctx.strokeStyle = 'rgba(99, 102, 241, 0.5)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(vpX, vpY, vpW, vpH);
+    }
+
+    // ============================================================
+    // Theme
+    // ============================================================
+    toggleTheme() {
+      this.theme = this.theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('agentflow_theme', this.theme);
+      this.applyTheme();
+    }
+
+    applyTheme() {
+      document.documentElement.setAttribute('data-theme', this.theme);
+      const btn = document.getElementById('btnTheme');
+      if (btn) btn.textContent = this.theme === 'dark' ? '☀️' : '🌙';
+    }
+
+    // ============================================================
+    // Simulation
+    // ============================================================
+    toggleSimulation() {
+      if (this.simulationRunning) {
+        this.stopSimulation();
+      } else {
+        this.startSimulation();
+      }
+    }
+
+    startSimulation() {
+      if (this.nodes.size === 0) return;
+
+      this.simulationRunning = true;
+      this.simulationStep = 0;
+      this.simulationActiveNodes.clear();
+      this.simulationActiveConnections.clear();
+
+      const btn = document.getElementById('btnSimulate');
+      btn.classList.add('af-btn-active');
+      btn.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="2" width="4" height="12"/><rect x="9" y="2" width="4" height="12"/></svg> Stop`;
+
+      this.simulateStep();
+    }
+
+    stopSimulation() {
+      this.simulationRunning = false;
+      this.simulationActiveNodes.clear();
+      this.simulationActiveConnections.clear();
+      if (this.simulationTimer) clearTimeout(this.simulationTimer);
+
+      const btn = document.getElementById('btnSimulate');
+      btn.classList.remove('af-btn-active');
+      btn.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2l10 6-10 6V2z"/></svg> Simulate`;
+
+      this.renderConnections();
+      this.nodes.forEach((_, id) => {
+        const el = this.canvas.querySelector(`.af-node[data-id="${id}"]`);
+        if (el) el.classList.remove('af-node-simulating');
+      });
+    }
+
+    simulateStep() {
+      if (!this.simulationRunning) return;
+
+      // Find input nodes (nodes with no incoming connections)
+      const nodesWithIncoming = new Set(this.connections.map(c => c.to));
+      const startNodes = [];
+      this.nodes.forEach((node, id) => {
+        if (!nodesWithIncoming.has(id)) startNodes.push(id);
+      });
+
+      if (startNodes.length === 0) {
+        this.stopSimulation();
+        return;
+      }
+
+      // BFS-like traversal
+      const visited = new Set();
+      const queue = [...startNodes];
+      const stepNodes = [];
+      const stepConnections = [];
+
+      while (queue.length > 0) {
+        const nodeId = queue.shift();
+        if (visited.has(nodeId)) continue;
+        visited.add(nodeId);
+
+        stepNodes.push(nodeId);
+
+        // Find outgoing connections
+        for (let i = 0; i < this.connections.length; i++) {
+          const conn = this.connections[i];
+          if (conn.from === nodeId) {
+            stepConnections.push(i);
+            queue.push(conn.to);
+          }
+        }
+      }
+
+      // Animate step by step
+      let delay = 0;
+      for (let i = 0; i < stepNodes.length; i++) {
+        const nodeId = stepNodes[i];
+        this.simulationTimer = setTimeout(() => {
+          this.simulationActiveNodes.add(nodeId);
+          const el = this.canvas.querySelector(`.af-node[data-id="${nodeId}"]`);
+          if (el) el.classList.add('af-node-simulating');
+
+          // Activate connections for this node
+          for (let j = 0; j < this.connections.length; j++) {
+            if (this.connections[j].from === nodeId) {
+              this.simulationActiveConnections.add(j);
+            }
+          }
+          this.renderConnections();
+        }, delay);
+        delay += CONFIG.ANIMATION_SPEED;
+      }
+
+      // Stop after all steps
+      this.simulationTimer = setTimeout(() => {
+        setTimeout(() => this.stopSimulation(), 1000);
+      }, delay);
+    }
+
+    // ============================================================
+    // Export
+    // ============================================================
+    showExportMenu() {
+      // Create modal
+      const modal = document.createElement('div');
+      modal.className = 'af-modal-overlay';
+      modal.innerHTML = `
+        <div class="af-modal">
+          <div class="af-modal-header">
+            <h3>Export Workflow</h3>
+            <button class="af-modal-close">×</button>
+          </div>
+          <div class="af-modal-body">
+            <div class="af-export-options">
+              <button class="af-export-btn" data-format="json">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span>JSON</span>
+                <small>Workflow definition</small>
+              </button>
+              <button class="af-export-btn" data-format="mermaid">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                <span>Mermaid</span>
+                <small>Diagram code</small>
+              </button>
+              <button class="af-export-btn" data-format="png">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                <span>PNG</span>
+                <small>Screenshot</small>
+              </button>
+              <button class="af-export-btn" data-format="import">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>Import JSON</span>
+                <small>Load workflow</small>
+              </button>
+            </div>
+            <div class="af-export-preview" id="exportPreview"></div>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+
+      modal.querySelector('.af-modal-close').addEventListener('click', () => modal.remove());
+      modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+
+      modal.querySelectorAll('.af-export-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const format = btn.dataset.format;
+          if (format === 'import') {
+            this.importJSON();
+            modal.remove();
+          } else {
+            this.doExport(format, modal);
+          }
+        });
+      });
+    }
+
+    doExport(format, modal) {
+      const preview = modal.querySelector('#exportPreview');
+      let content = '';
+      let filename = '';
+
+      switch (format) {
+        case 'json':
+          content = JSON.stringify(this.getState(), null, 2);
+          filename = 'workflow.json';
+          break;
+        case 'mermaid':
+          content = this.generateMermaid();
+          filename = 'workflow.mmd';
+          break;
+        case 'png':
+          this.exportPNG();
+          modal.remove();
+          return;
+      }
+
+      preview.innerHTML = `<pre class="af-export-code">${this.escapeHtml(content)}</pre>
+        <button class="af-btn af-btn-primary" id="btnCopyExport">Copy to Clipboard</button>
+        <button class="af-btn" id="btnDownloadExport">Download ${filename}</button>`;
+
+      preview.querySelector('#btnCopyExport').addEventListener('click', () => {
+        navigator.clipboard.writeText(content).then(() => {
+          preview.querySelector('#btnCopyExport').textContent = 'Copied!';
+          setTimeout(() => preview.querySelector('#btnCopyExport').textContent = 'Copy to Clipboard', 2000);
+        });
+      });
+
+      preview.querySelector('#btnDownloadExport').addEventListener('click', () => {
+        const blob = new Blob([content], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+    }
+
+    exportJSON() {
+      const content = JSON.stringify(this.getState(), null, 2);
+      const blob = new Blob([content], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'workflow.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    importJSON() {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json';
+      input.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const state = JSON.parse(ev.target.result);
+            this.loadState(state);
+            this.saveHistory();
+          } catch (err) {
+            alert('Invalid workflow file: ' + err.message);
+          }
+        };
+        reader.readAsText(file);
+      });
+      input.click();
+    }
+
+    exportPNG() {
+      // Use html2canvas-like approach with SVG foreignObject
+      const state = this.getState();
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      this.nodes.forEach(node => {
+        minX = Math.min(minX, node.x);
+        minY = Math.min(minY, node.y);
+        maxX = Math.max(maxX, node.x + node.width);
+        maxY = Math.max(maxY, node.y + node.height);
+      });
+
+      const padding = 40;
+      const width = maxX - minX + padding * 2;
+      const height = maxY - minY + padding * 2;
+
+      // Create a simple canvas export
+      const canvas = document.createElement('canvas');
+      canvas.width = width * 2;
+      canvas.height = height * 2;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(2, 2);
+
+      // Background
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--af-bg-primary').trim() || '#0f172a';
+      ctx.fillRect(0, 0, width, height);
+
+      // Draw connections
+      for (const conn of this.connections) {
+        const fromNode = this.nodes.get(conn.from);
+        const toNode = this.nodes.get(conn.to);
+        if (!fromNode || !toNode) continue;
+
+        const fromPos = this.getPortPosition(conn.from, conn.fromPort, true);
+        const toPos = this.getPortPosition(conn.to, conn.toPort, false);
+
+        const fromTypeDef = NODE_TYPES[fromNode.type];
+        ctx.strokeStyle = fromTypeDef ? fromTypeDef.color : '#64748b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(fromPos.x - minX + padding, fromPos.y - minY + padding);
+        ctx.lineTo(toPos.x - minX + padding, toPos.y - minY + padding);
+        ctx.stroke();
+      }
+
+      // Draw nodes
+      this.nodes.forEach((node) => {
+        const typeDef = NODE_TYPES[node.type];
+        const x = node.x - minX + padding;
+        const y = node.y - minY + padding;
+
+        // Node body
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--af-bg-secondary').trim() || '#1e293b';
+        ctx.strokeStyle = typeDef.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(x, y, node.width, node.height, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Header
+        ctx.fillStyle = typeDef.color;
+        ctx.beginPath();
+        ctx.roundRect(x, y, node.width, 28, [8, 8, 0, 0]);
+        ctx.fill();
+
+        // Label
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${typeDef.icon} ${node.label}`, x + 10, y + 14);
+      });
+
+      // Download
+      canvas.toBlob((blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'workflow.png';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+    }
+
+    generateMermaid() {
+      let lines = ['flowchart TD'];
+
+      // Style definitions
+      for (const [type, def] of Object.entries(NODE_TYPES)) {
+        lines.push(`    classDef ${type} fill:${def.color}22,stroke:${def.color},color:#fff`);
+      }
+
+      this.nodes.forEach((node, id) => {
+        const typeDef = NODE_TYPES[node.type];
+        const safeId = id.replace(/[^a-zA-Z0-9]/g, '_');
+        lines.push(`    ${safeId}["${typeDef.icon} ${node.label}"]:::${node.type}`);
+      });
+
+      this.connections.forEach(conn => {
+        const safeFrom = conn.from.replace(/[^a-zA-Z0-9]/g, '_');
+        const safeTo = conn.to.replace(/[^a-zA-Z0-9]/g, '_');
+        lines.push(`    ${safeFrom} -->|"${conn.fromPort} → ${conn.toPort}"| ${safeTo}`);
+      });
+
+      return lines.join('\n');
+    }
+
+    escapeHtml(str) {
+      return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // ============================================================
+    // Canvas Operations
+    // ============================================================
+    clearCanvas() {
+      if (this.nodes.size === 0) return;
+      if (!confirm('Clear all nodes and connections?')) return;
+
+      this.nodes.clear();
+      this.connections = [];
+      this.nodesLayer.innerHTML = '';
+      this.selectedNode = null;
+      this.selectedConnection = null;
+      this.renderConnections();
+      this.updatePropertiesPanel();
+      this.saveHistory();
+      this.updateMinimap();
+    }
+  }
+
+  // ============================================================
+  // CSS Styles
+  // ============================================================
+  const STYLES = `
+    :root {
+      --af-bg-primary: #0f172a;
+      --af-bg-secondary: #1e293b;
+      --af-bg-tertiary: #334155;
+      --af-bg-hover: #475569;
+      --af-text-primary: #f1f5f9;
+      --af-text-secondary: #94a3b8;
+      --af-text-muted: #64748b;
+      --af-border: #334155;
+      --af-accent: #6366f1;
+      --af-accent-hover: #818cf8;
+      --af-connection-color: #64748b;
+      --af-success: #22c55e;
+      --af-danger: #ef4444;
+      --af-warning: #f59e0b;
+      --af-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+      --af-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.4);
+      --af-radius: 8px;
+      --af-radius-sm: 4px;
+    }
+
+    [data-theme="light"] {
+      --af-bg-primary: #f8fafc;
+      --af-bg-secondary: #ffffff;
+      --af-bg-tertiary: #e2e8f0;
+      --af-bg-hover: #cbd5e1;
+      --af-text-primary: #0f172a;
+      --af-text-secondary: #475569;
+      --af-text-muted: #94a3b8;
+      --af-border: #cbd5e1;
+      --af-connection-color: #94a3b8;
+      --af-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+      --af-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.15);
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    .agentflow-app {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: var(--af-bg-primary);
+      color: var(--af-text-primary);
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Header */
+    .af-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 48px;
+      padding: 0 16px;
+      background: var(--af-bg-secondary);
+      border-bottom: 1px solid var(--af-border);
+      z-index: 100;
+      flex-shrink: 0;
+    }
+    .af-header-left, .af-header-right { display: flex; align-items: center; gap: 8px; }
+    .af-header-center { flex: 1; text-align: center; }
+    .af-logo { display: flex; align-items: center; gap: 8px; }
+    .af-title { font-size: 16px; font-weight: 700; color: var(--af-text-primary); }
+    .af-version { font-size: 11px; color: var(--af-text-muted); background: var(--af-bg-tertiary); padding: 1px 6px; border-radius: 10px; }
+    .af-workflow-name {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--af-text-secondary);
+      padding: 4px 12px;
+      border-radius: var(--af-radius-sm);
+      outline: none;
+      min-width: 200px;
+    }
+    .af-workflow-name:focus { background: var(--af-bg-tertiary); color: var(--af-text-primary); }
+    .af-separator { width: 1px; height: 24px; background: var(--af-border); margin: 0 4px; }
+    .af-zoom-label { font-size: 12px; color: var(--af-text-muted); min-width: 40px; text-align: center; }
+
+    /* Buttons */
+    .af-btn {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 6px 10px; border: 1px solid var(--af-border); border-radius: var(--af-radius-sm);
+      background: var(--af-bg-secondary); color: var(--af-text-secondary);
+      font-size: 13px; cursor: pointer; transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .af-btn:hover { background: var(--af-bg-tertiary); color: var(--af-text-primary); }
+    .af-btn-icon { padding: 6px 8px; font-size: 16px; }
+    .af-btn-primary { background: var(--af-accent); color: #fff; border-color: var(--af-accent); }
+    .af-btn-primary:hover { background: var(--af-accent-hover); }
+    .af-btn-active { background: var(--af-success); color: #fff; border-color: var(--af-success); }
+    .af-btn-tool { font-size: 12px; padding: 4px 8px; }
+    .af-btn-tool.active { background: var(--af-accent); color: #fff; border-color: var(--af-accent); }
+    .af-btn-tool svg { flex-shrink: 0; }
+
+    /* Main Area */
+    .af-main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* Toolbar */
+    .af-toolbar {
+      position: absolute;
+      top: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 8px;
+      padding: 6px 12px;
+      background: var(--af-bg-secondary);
+      border: 1px solid var(--af-border);
+      border-radius: var(--af-radius);
+      box-shadow: var(--af-shadow);
+      z-index: 50;
+    }
+    .af-toolbar-group { display: flex; gap: 4px; }
+
+    /* Sidebar */
+    .af-sidebar {
+      width: 220px;
+      background: var(--af-bg-secondary);
+      border-right: 1px solid var(--af-border);
+      overflow-y: auto;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+    .af-palette-title, .af-templates > .af-palette-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--af-text-muted);
+      padding: 12px 12px 8px;
+    }
+    .af-palette-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 0 8px 12px;
+    }
+    .af-palette-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: var(--af-radius-sm);
+      cursor: grab;
+      transition: background 0.15s;
+      border: 1px solid transparent;
+    }
+    .af-palette-item:hover { background: var(--af-bg-tertiary); border-color: var(--af-border); }
+    .af-palette-item:active { cursor: grabbing; }
+    .af-palette-icon {
+      width: 24px; height: 24px;
+      border-radius: 4px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .af-palette-label { font-size: 11px; color: var(--af-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Templates */
+    .af-templates { border-top: 1px solid var(--af-border); }
+    .af-template-list { padding: 0 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+    .af-template-item {
+      padding: 8px 10px;
+      border-radius: var(--af-radius-sm);
+      cursor: pointer;
+      transition: background 0.15s;
+      border: 1px solid transparent;
+    }
+    .af-template-item:hover { background: var(--af-bg-tertiary); border-color: var(--af-border); }
+    .af-template-name { font-size: 12px; font-weight: 600; color: var(--af-text-primary); }
+    .af-template-desc { font-size: 11px; color: var(--af-text-muted); margin-top: 2px; }
+
+    /* Canvas */
+    .af-canvas-wrapper {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background: var(--af-bg-primary);
+      cursor: grab;
+    }
+    .af-canvas {
+      position: absolute;
+      top: 0; left: 0;
+      width: 0; height: 0;
+      transform-origin: 0 0;
+    }
+    .af-svg-layer {
+      position: absolute;
+      top: 0; left: 0;
+      width: 1px; height: 1px;
+      overflow: visible;
+      pointer-events: none;
+    }
+    .af-svg-layer path { pointer-events: stroke; }
+    .af-nodes-layer {
+      position: absolute;
+      top: 0; left: 0;
+    }
+
+    /* Nodes */
+    .af-node {
+      position: absolute;
+      background: var(--af-bg-secondary);
+      border: 2px solid var(--af-border);
+      border-radius: var(--af-radius);
+      box-shadow: var(--af-shadow);
+      cursor: move;
+      user-select: none;
+      transition: box-shadow 0.15s;
+      min-width: 160px;
+    }
+    .af-node:hover { box-shadow: var(--af-shadow-lg); }
+    .af-node-selected { box-shadow: 0 0 0 2px var(--af-accent), var(--af-shadow-lg); }
+    .af-node-simulating {
+      animation: af-node-pulse 1s ease-in-out infinite;
+    }
+    @keyframes af-node-pulse {
+      0%, 100% { box-shadow: 0 0 0 2px var(--af-success), var(--af-shadow); }
+      50% { box-shadow: 0 0 12px 4px rgba(34, 197, 94, 0.4), var(--af-shadow); }
+    }
+    .af-node-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 6px 6px 0 0;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .af-node-icon { font-size: 14px; }
+    .af-node-type { flex: 1; }
+    .af-node-delete {
+      background: none; border: none; color: rgba(255,255,255,0.6);
+      cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px;
+      border-radius: 2px;
+    }
+    .af-node-delete:hover { color: #fff; background: rgba(255,255,255,0.2); }
+    .af-node-body { padding: 6px 0; }
+    .af-node-label {
+      text-align: center;
+      font-size: 11px;
+      color: var(--af-text-secondary);
+      padding: 2px 8px;
+      outline: none;
+      min-height: 16px;
+    }
+    .af-node-label:focus { background: var(--af-bg-tertiary); border-radius: 2px; }
+
+    /* Ports */
+    .af-node-ports { display: flex; flex-direction: column; gap: 2px; }
+    .af-node-inputs { align-items: flex-start; }
+    .af-node-outputs { align-items: flex-end; }
+    .af-port {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      cursor: crosshair;
+      position: relative;
+    }
+    .af-port-input { justify-content: flex-start; }
+    .af-port-output { justify-content: flex-end; }
+    .af-port-dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      border: 2px solid var(--af-bg-secondary);
+      transition: transform 0.15s;
+      flex-shrink: 0;
+    }
+    .af-port:hover .af-port-dot { transform: scale(1.4); }
+    .af-port-hover .af-port-dot { transform: scale(1.6); box-shadow: 0 0 8px currentColor; }
+    .af-port-label { font-size: 10px; color: var(--af-text-muted); }
+
+    /* Properties Panel */
+    .af-props-panel {
+      width: 260px;
+      background: var(--af-bg-secondary);
+      border-left: 1px solid var(--af-border);
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    .af-props-header {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--af-text-muted);
+      padding: 12px;
+      border-bottom: 1px solid var(--af-border);
+    }
+    .af-props-content { padding: 8px 0; }
+    .af-props-empty {
+      text-align: center;
+      color: var(--af-text-muted);
+      font-size: 12px;
+      padding: 40px 16px;
+    }
+    .af-props-node-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px;
+      border-bottom: 1px solid var(--af-border);
+    }
+    .af-props-node-icon {
+      width: 36px; height: 36px;
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+    .af-props-node-type { font-size: 13px; font-weight: 600; }
+    .af-props-node-desc { font-size: 11px; color: var(--af-text-muted); margin-top: 2px; }
+    .af-props-section {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--af-border);
+    }
+    .af-props-section-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--af-text-muted);
+      margin-bottom: 8px;
+    }
+    .af-props-field { margin-bottom: 8px; }
+    .af-props-field label {
+      display: block;
+      font-size: 11px;
+      color: var(--af-text-muted);
+      margin-bottom: 3px;
+    }
+    .af-props-field input[type="text"],
+    .af-props-field input[type="number"],
+    .af-props-field select,
+    .af-props-field textarea {
+      width: 100%;
+      padding: 5px 8px;
+      background: var(--af-bg-tertiary);
+      border: 1px solid var(--af-border);
+      border-radius: var(--af-radius-sm);
+      color: var(--af-text-primary);
+      font-size: 12px;
+      outline: none;
+      font-family: inherit;
+    }
+    .af-props-field input:focus,
+    .af-props-field select:focus,
+    .af-props-field textarea:focus {
+      border-color: var(--af-accent);
+    }
+    .af-props-field textarea { resize: vertical; min-height: 48px; }
+    .af-props-readonly {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .af-props-row { display: flex; gap: 8px; }
+    .af-props-row input { flex: 1; }
+    .af-props-checkbox {
+      display: flex !important;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .af-props-checkbox input { width: auto !important; }
+    .af-props-conn {
+      font-size: 11px;
+      color: var(--af-text-muted);
+      padding: 3px 0;
+      font-family: monospace;
+    }
+
+    /* Minimap */
+    .af-minimap {
+      position: absolute;
+      bottom: 12px;
+      right: 12px;
+      width: 180px;
+      height: 120px;
+      background: var(--af-bg-secondary);
+      border: 1px solid var(--af-border);
+      border-radius: var(--af-radius);
+      overflow: hidden;
+      box-shadow: var(--af-shadow);
+      z-index: 20;
+    }
+    .af-minimap canvas { width: 100%; height: 100%; }
+
+    /* Modal */
+    .af-modal-overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0, 0, 0, 0.6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      backdrop-filter: blur(4px);
+    }
+    .af-modal {
+      background: var(--af-bg-secondary);
+      border: 1px solid var(--af-border);
+      border-radius: 12px;
+      width: 560px;
+      max-height: 80vh;
+      overflow: auto;
+      box-shadow: var(--af-shadow-lg);
+    }
+    .af-modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--af-border);
+    }
+    .af-modal-header h3 { font-size: 16px; font-weight: 600; }
+    .af-modal-close {
+      background: none; border: none; color: var(--af-text-muted);
+      font-size: 20px; cursor: pointer; padding: 4px;
+    }
+    .af-modal-close:hover { color: var(--af-text-primary); }
+    .af-modal-body { padding: 20px; }
+    .af-export-options {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .af-export-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      padding: 16px;
+      background: var(--af-bg-tertiary);
+      border: 1px solid var(--af-border);
+      border-radius: var(--af-radius);
+      cursor: pointer;
+      transition: all 0.15s;
+      color: var(--af-text-primary);
+    }
+    .af-export-btn:hover { border-color: var(--af-accent); background: var(--af-bg-hover); }
+    .af-export-btn span { font-size: 13px; font-weight: 600; }
+    .af-export-btn small { font-size: 11px; color: var(--af-text-muted); }
+    .af-export-preview { margin-top: 12px; }
+    .af-export-code {
+      background: var(--af-bg-primary);
+      border: 1px solid var(--af-border);
+      border-radius: var(--af-radius-sm);
+      padding: 12px;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 11px;
+      color: var(--af-text-secondary);
+      max-height: 200px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .af-export-preview .af-btn { margin-top: 8px; margin-right: 8px; }
+
+    /* Animations */
+    @keyframes af-dash-flow {
+      to { stroke-dashoffset: -12; }
+    }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--af-bg-tertiary); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--af-bg-hover); }
+
+    /* Grid background */
+    .af-canvas-wrapper {
+      background-image:
+        radial-gradient(circle, var(--af-border) 1px, transparent 1px);
+      background-size: ${CONFIG.GRID_SIZE}px ${CONFIG.GRID_SIZE}px;
+    }
+  `;
+
+  // ============================================================
+  // Initialize
+  // ============================================================
+  function initAgentFlow() {
+    // Inject styles
+    const styleEl = document.createElement('style');
+    styleEl.textContent = STYLES;
+    document.head.appendChild(styleEl);
+
+    // Find or create container
+    let container = document.getElementById('agentflow-canvas');
+    if (!container) {
+      container = document.createElement('div');
+      container.id = 'agentflow-canvas';
+      document.body.appendChild(container);
+      document.body.style.margin = '0';
+      document.body.style.overflow = 'hidden';
+    }
+
+    // Create app
+    window.agentFlowApp = new AgentFlowCanvas(container);
+  }
+
+  // Auto-init when DOM is ready
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAgentFlow);
+  } else {
+    initAgentFlow();
+  }
+
+  // Expose for module usage
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { AgentFlowCanvas, NODE_TYPES, TEMPLATES };
+  }
+})();
+</script>
+</body>
+</html>
